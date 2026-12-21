@@ -13,10 +13,9 @@ Deployment: Databricks Apps
 """
 
 import os
-import json
 import streamlit as st
-import requests
 from datetime import datetime
+from databricks.sdk import WorkspaceClient
 
 # =============================================================================
 # CONFIGURATION
@@ -25,56 +24,43 @@ from datetime import datetime
 # The Model Serving endpoint name (set via app.yaml environment variable)
 SERVING_ENDPOINT = os.environ.get("SERVING_ENDPOINT", "rag_project_docs_endpoint")
 
-# Databricks workspace URL and token (automatically available in Databricks Apps)
-DATABRICKS_HOST = os.environ.get("DATABRICKS_HOST", "")
-DATABRICKS_TOKEN = os.environ.get("DATABRICKS_TOKEN", "")
-
 
 # =============================================================================
 # API CLIENT
 # =============================================================================
 
+# WorkspaceClient authenticates automatically in Databricks Apps using the
+# app's service principal (granted CAN_QUERY via the app.yaml resource) —
+# no manual host/token handling is needed.
+@st.cache_resource
+def get_workspace_client() -> WorkspaceClient:
+    return WorkspaceClient()
+
+
 def query_rag_endpoint(question: str) -> dict:
     """
-    Query the RAG Model Serving endpoint.
-    
+    Query the RAG Model Serving endpoint via the Databricks SDK.
+
     Args:
         question: User's question string
-        
+
     Returns:
         dict with 'answer' and optional 'error' keys
     """
-    url = f"{DATABRICKS_HOST}/serving-endpoints/{SERVING_ENDPOINT}/invocations"
-    
-    headers = {
-        "Authorization": f"Bearer {DATABRICKS_TOKEN}",
-        "Content-Type": "application/json"
-    }
-    
-    payload = {
-        "inputs": [question]
-    }
-    
     try:
-        response = requests.post(url, headers=headers, json=payload, timeout=60)
-        response.raise_for_status()
-        
-        result = response.json()
-        
-        # Extract the answer from the response
-        if "predictions" in result:
-            answer = result["predictions"][0] if isinstance(result["predictions"], list) else result["predictions"]
-        elif "outputs" in result:
-            answer = result["outputs"][0] if isinstance(result["outputs"], list) else result["outputs"]
+        response = get_workspace_client().serving_endpoints.query(
+            name=SERVING_ENDPOINT,
+            inputs=[question]
+        )
+
+        predictions = response.predictions or []
+        if predictions:
+            answer = predictions[0] if isinstance(predictions, list) else predictions
         else:
-            answer = str(result)
-            
+            answer = str(response.as_dict())
+
         return {"answer": answer}
-        
-    except requests.exceptions.Timeout:
-        return {"answer": None, "error": "Request timed out. Please try again."}
-    except requests.exceptions.HTTPError as e:
-        return {"answer": None, "error": f"API error: {e.response.status_code} - {e.response.text}"}
+
     except Exception as e:
         return {"answer": None, "error": f"Unexpected error: {str(e)}"}
 
